@@ -39,6 +39,8 @@ public class MatchGame : MonoBehaviour
     private string selectedRight = null;
 
     private string savePath => Path.Combine(Application.persistentDataPath, "dictionary.json");
+    private string lastLinkPath => Path.Combine(Application.persistentDataPath, "last_link.txt");
+
 
     void Start()
     {
@@ -70,15 +72,36 @@ public class MatchGame : MonoBehaviour
     void OnLoadButtonPressed()
     {
         string input = linkInput.text.Trim();
+        input = input.Replace("Google Sheets Link...", string.Empty);
 
+        // если поле пустое, пытаемся загрузить последнюю сохранённую ссылку
         if (string.IsNullOrEmpty(input))
         {
-            statusText.text = "⚠️ Введите ссылку!";
+            string savedLinkPath = Path.Combine(Application.persistentDataPath, "last_link.txt");
+            if (File.Exists(savedLinkPath))
+            {
+                Debug.Log($"[EEE]: EXIST");
+                input = File.ReadAllText(savedLinkPath).Trim();
+                Debug.Log($"[EEE]: {input}");
+                Debug.Log($"📂 Используем сохранённую ссылку: {input}");
+            }
+            else
+            {
+                statusText.text = "⚠️ Введите ссылку!";
+                return;
+            }
+        }
+
+        googleSheetUrl = ConvertToCsvUrl(input);
+
+        if (string.IsNullOrEmpty(googleSheetUrl))
+        {
+            statusText.text = "❌ Ошибка: не удалось получить ссылку CSV.";
             return;
         }
 
-        // Преобразуем обычную ссылку в CSV
-        googleSheetUrl = ConvertToCsvUrl(input);
+        // сохраняем оригинальную ссылку
+        File.WriteAllText(Path.Combine(Application.persistentDataPath, "last_link.txt"), input);
 
         StartCoroutine(LoadDictionaryFromGoogleSheets(() =>
         {
@@ -95,26 +118,62 @@ public class MatchGame : MonoBehaviour
         }));
     }
 
+
     string ConvertToCsvUrl(string link)
     {
-        // Извлекаем ID документа
-        string id = "";
+        if (string.IsNullOrWhiteSpace(link))
+        {
+            Debug.LogError("❌ Пустая ссылка!");
+            return null;
+        }
+
+        // 1️⃣ Если уже CSV — возвращаем как есть
+        if (link.Contains("gviz/tq") || link.Contains("export?format=csv"))
+        {
+            Debug.Log("🔗 Ссылка уже CSV — используем как есть.");
+            return link;
+        }
+
+        // 2️⃣ Проверяем, что это ссылка на Google Sheets
+        if (!link.Contains("docs.google.com/spreadsheets"))
+        {
+            Debug.LogError($"❌ Это не ссылка на Google Sheets: {link}");
+            return null;
+        }
+
+        // 3️⃣ Извлекаем ID с помощью регулярного выражения
         try
         {
-            int start = link.IndexOf("/d/") + 3;
-            int end = link.IndexOf("/", start);
-            id = link.Substring(start, end - start);
+            System.Text.RegularExpressions.Match match =
+                System.Text.RegularExpressions.Regex.Match(link, @"spreadsheets/d/([a-zA-Z0-9-_]+)");
+
+            if (!match.Success)
+            {
+                Debug.LogError($"❌ Не удалось извлечь ID из ссылки: {link}");
+                return null;
+            }
+
+            string id = match.Groups[1].Value;
+            string csvUrl = $"https://docs.google.com/spreadsheets/d/{id}/gviz/tq?tqx=out:csv";
+
+            Debug.Log($"✅ Преобразовано в CSV: {csvUrl}");
+            return csvUrl.Trim();
+            // return csvUrl;
         }
-        catch
+        catch (System.Exception e)
         {
-            Debug.LogError("Не удалось извлечь ID из ссылки");
+            Debug.LogError($"❌ Ошибка при парсинге ссылки: {e.Message}\nСсылка: {link}");
+            return null;
         }
-        return $"https://docs.google.com/spreadsheets/d/{id}/gviz/tq?tqx=out:csv";
     }
+
+
+
 
     IEnumerator LoadDictionaryFromGoogleSheets(System.Action onComplete)
     {
         statusText.text = "📡 Загрузка данных...";
+        Debug.Log($"🌐 Пытаемся загрузить: [{googleSheetUrl}]");
         using (UnityWebRequest www = UnityWebRequest.Get(googleSheetUrl))
         {
             yield return www.SendWebRequest();
@@ -388,6 +447,38 @@ public class MatchGame : MonoBehaviour
         }
         return null;
     }
+
+    void SaveLastLink(string link)
+    {
+        try
+        {
+            File.WriteAllText(lastLinkPath, link);
+            Debug.Log($"🔗 Ссылка сохранена: {link}");
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogError($"Ошибка сохранения ссылки: {e.Message}");
+        }
+    }
+
+    string LoadLastLink()
+    {
+        try
+        {
+            if (File.Exists(lastLinkPath))
+            {
+                string link = File.ReadAllText(lastLinkPath).Trim();
+                Debug.Log($"📂 Загружена последняя ссылка: {link}");
+                return link;
+            }
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogError($"Ошибка чтения ссылки: {e.Message}");
+        }
+        return null;
+    }
+
 
 
     // Вспомогательный класс для сериализации Dictionary

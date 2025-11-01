@@ -196,19 +196,27 @@ public class MatchGame : MonoBehaviour
     {
         words.Clear();
         string[] lines = csv.Split('\n');
-        foreach (var line in lines)
+
+        foreach (var lineRaw in lines)
         {
+            string line = lineRaw.Trim();
             if (string.IsNullOrWhiteSpace(line)) continue;
+
             string[] parts = line.Split(',');
+
             if (parts.Length < 2) continue;
 
-            string key = parts[0].Trim();
-            string value = parts[1].Trim();
+            // Убираем кавычки и пробелы вокруг текста
+            string key = parts[0].Trim().Trim('"');
+            string value = parts[1].Trim().Trim('"');
 
-            if (!words.ContainsKey(key))
+            if (!string.IsNullOrEmpty(key) && !words.ContainsKey(key))
                 words.Add(key, value);
         }
+
+        Debug.Log($"📘 Загружено {words.Count} пар слов без кавычек");
     }
+
 
     void SaveToLocalFile()
     {

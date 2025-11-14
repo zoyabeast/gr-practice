@@ -259,16 +259,67 @@ public class MatchGame : MonoBehaviour
 
     void SelectRandomPairs(int pairCount)
     {
-        List<KeyValuePair<string, string>> available = new List<KeyValuePair<string, string>>();
-        foreach (var kv in words)
-            foreach (var val in kv.Value)
-                available.Add(new KeyValuePair<string, string>(kv.Key, val));
+        currentRound.Clear();
 
-        Shuffle(available);
+        // Получаем список всех ключей
+        List<string> allKeys = new List<string>(words.Keys);
 
-        int count = Mathf.Min(pairCount, available.Count);
+        // Если ключей меньше чем нужно пар — берём максимум
+        int count = Mathf.Min(pairCount, allKeys.Count);
+
+        // Перемешиваем ключи
+        Shuffle(allKeys);
+
         for (int i = 0; i < count; i++)
-            currentRound.Add(available[i]);
+        {
+            string key = allKeys[i];
+
+            List<string> vals = words[key];
+            if (vals.Count == 0) continue;
+
+            // выбираем случайное значение из списка
+            string value = vals[Random.Range(0, vals.Count)];
+
+            currentRound.Add(new KeyValuePair<string, string>(key, value));
+        }
+
+        Debug.Log("🎯 Сформирован раунд: " + currentRound.Count + " уникальных ключей");
+    }
+    bool CompareKeys(string keyLeft, string keyRight)
+    {
+        if (keyLeft == "αυτός" && (keyRight == "αυτή" || keyRight == "αυτό"))
+        {
+            return true;
+        }
+
+        if (keyLeft == "αυτή" && (keyRight == "αυτός" || keyRight == "αυτό"))
+        {
+            return true;
+        }
+
+        if (keyLeft == "αυτό" && (keyRight == "αυτός" || keyRight == "αυτή"))
+        {
+            return true;
+        }
+
+
+
+        if (keyLeft == "αυτοί" && (keyRight == "αυτές" || keyRight == "αυτά"))
+        {
+            return true;
+        }
+
+        if (keyLeft == "αυτές" && (keyRight == "αυτοί" || keyRight == "αυτά"))
+        {
+            return true;
+        }
+
+        if (keyLeft == "αυτά" && (keyRight == "αυτοί" || keyRight == "αυτές"))
+        {
+            return true;
+        }
+
+        return keyLeft == keyRight;
     }
 
     void CheckMatch(Button leftBtn, Button rightBtn)
@@ -281,8 +332,8 @@ public class MatchGame : MonoBehaviour
             bool correct = false;
             foreach (var kv in currentRound)
             {
-                if ((kv.Key == selectedLeft && kv.Value == selectedRight) ||
-                    (kv.Key == selectedRight && kv.Value == selectedLeft))
+                if ((CompareKeys(kv.Key, selectedLeft) && kv.Value == selectedRight) ||
+                    (CompareKeys(kv.Key, selectedRight) && kv.Value == selectedLeft))
                 {
                     correct = true;
                     break;

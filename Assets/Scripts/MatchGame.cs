@@ -17,10 +17,10 @@ public class MatchGame : MonoBehaviour
     public Button[] rightButtons;
 
     [Header("UI для загрузки таблицы")]
-    public GameObject linkPanel;        // окно для ввода ссылки
-    public TMP_InputField linkInput;    // поле ввода
-    public Button loadButton;           // кнопка "Загрузить"
-    public TextMeshProUGUI statusText;  // надпись статуса (напр. "Загрузка...")
+    public GameObject linkPanel;
+    public TMP_InputField linkInput;
+    public Button loadButton;
+    public TextMeshProUGUI statusText;
 
     [Header("Настройки цветов")]
     public Color defaultColor = Color.white;
@@ -29,9 +29,13 @@ public class MatchGame : MonoBehaviour
     public Color wrongColor = new Color(1f, 0.5f, 0.5f);
 
     private string googleSheetUrl;
-    private Dictionary<string, string> words = new Dictionary<string, string>();
-    private Dictionary<string, string> currentRound = new Dictionary<string, string>();
-    private HashSet<string> usedKeys = new HashSet<string>();
+
+    // Мультисловарь: ключ -> список значений
+    private Dictionary<string, List<string>> words = new Dictionary<string, List<string>>();
+
+    // Текущий раунд как список пар
+    private List<KeyValuePair<string, string>> currentRound = new List<KeyValuePair<string, string>>();
+
     private HashSet<string> matchedKeys = new HashSet<string>();
     private Dictionary<Button, string> buttonValues = new Dictionary<Button, string>();
 
@@ -41,14 +45,11 @@ public class MatchGame : MonoBehaviour
     private string savePath => Path.Combine(Application.persistentDataPath, "dictionary.json");
     private string lastLinkPath => Path.Combine(Application.persistentDataPath, "last_link.txt");
 
-
     void Start()
     {
-        // Привязываем кнопку загрузки
         if (loadButton != null)
             loadButton.onClick.AddListener(OnLoadButtonPressed);
 
-        // Проверяем, есть ли сохранённые данные
         if (File.Exists(savePath))
         {
             LoadFromLocalFile();
@@ -74,15 +75,12 @@ public class MatchGame : MonoBehaviour
         string input = linkInput.text.Trim();
         input = input.Replace("Google Sheets Link...", string.Empty);
 
-        // если поле пустое, пытаемся загрузить последнюю сохранённую ссылку
         if (string.IsNullOrEmpty(input))
         {
             string savedLinkPath = Path.Combine(Application.persistentDataPath, "last_link.txt");
             if (File.Exists(savedLinkPath))
             {
-                Debug.Log($"[EEE]: EXIST");
                 input = File.ReadAllText(savedLinkPath).Trim();
-                Debug.Log($"[EEE]: {input}");
                 Debug.Log($"📂 Используем сохранённую ссылку: {input}");
             }
             else
@@ -100,7 +98,6 @@ public class MatchGame : MonoBehaviour
             return;
         }
 
-        // сохраняем оригинальную ссылку
         File.WriteAllText(Path.Combine(Application.persistentDataPath, "last_link.txt"), input);
 
         StartCoroutine(LoadDictionaryFromGoogleSheets(() =>
@@ -118,62 +115,34 @@ public class MatchGame : MonoBehaviour
         }));
     }
 
-
     string ConvertToCsvUrl(string link)
     {
-        if (string.IsNullOrWhiteSpace(link))
-        {
-            Debug.LogError("❌ Пустая ссылка!");
-            return null;
-        }
+        if (string.IsNullOrWhiteSpace(link)) return null;
 
-        // 1️⃣ Если уже CSV — возвращаем как есть
-        if (link.Contains("gviz/tq") || link.Contains("export?format=csv"))
-        {
-            Debug.Log("🔗 Ссылка уже CSV — используем как есть.");
-            return link;
-        }
+        if (link.Contains("gviz/tq") || link.Contains("export?format=csv")) return link;
 
-        // 2️⃣ Проверяем, что это ссылка на Google Sheets
-        if (!link.Contains("docs.google.com/spreadsheets"))
-        {
-            Debug.LogError($"❌ Это не ссылка на Google Sheets: {link}");
-            return null;
-        }
+        if (!link.Contains("docs.google.com/spreadsheets")) return null;
 
-        // 3️⃣ Извлекаем ID с помощью регулярного выражения
         try
         {
             System.Text.RegularExpressions.Match match =
                 System.Text.RegularExpressions.Regex.Match(link, @"spreadsheets/d/([a-zA-Z0-9-_]+)");
 
-            if (!match.Success)
-            {
-                Debug.LogError($"❌ Не удалось извлечь ID из ссылки: {link}");
-                return null;
-            }
+            if (!match.Success) return null;
 
             string id = match.Groups[1].Value;
             string csvUrl = $"https://docs.google.com/spreadsheets/d/{id}/gviz/tq?tqx=out:csv";
-
-            Debug.Log($"✅ Преобразовано в CSV: {csvUrl}");
             return csvUrl.Trim();
-            // return csvUrl;
         }
-        catch (System.Exception e)
+        catch
         {
-            Debug.LogError($"❌ Ошибка при парсинге ссылки: {e.Message}\nСсылка: {link}");
             return null;
         }
     }
 
-
-
-
     IEnumerator LoadDictionaryFromGoogleSheets(System.Action onComplete)
     {
         statusText.text = "📡 Загрузка данных...";
-        Debug.Log($"🌐 Пытаемся загрузить: [{googleSheetUrl}]");
         using (UnityWebRequest www = UnityWebRequest.Get(googleSheetUrl))
         {
             yield return www.SendWebRequest();
@@ -185,10 +154,10 @@ public class MatchGame : MonoBehaviour
             }
 
             ParseCsvToDictionary(www.downloadHandler.text);
-            statusText.text = $"✅ Загружено {words.Count} пар.";
+            statusText.text = $"✅ Загружено {CountTotalPairs()} пар.";
         }
 
-        yield return new WaitForSeconds(1f);
+        yield return new WaitForSeconds(0.5f);
         onComplete?.Invoke();
     }
 
@@ -203,24 +172,28 @@ public class MatchGame : MonoBehaviour
             if (string.IsNullOrWhiteSpace(line)) continue;
 
             string[] parts = line.Split(',');
-
             if (parts.Length < 2) continue;
 
-            // Убираем кавычки и пробелы вокруг текста
             string key = parts[0].Trim().Trim('"');
             string value = parts[1].Trim().Trim('"');
 
-            if (!string.IsNullOrEmpty(key) && !words.ContainsKey(key))
-                words.Add(key, value);
+            if (!words.ContainsKey(key)) words[key] = new List<string>();
+            words[key].Add(value);
         }
 
-        Debug.Log($"📘 Загружено {words.Count} пар слов без кавычек");
+        Debug.Log($"📘 Загружено {CountTotalPairs()} пар слов без кавычек");
     }
 
+    int CountTotalPairs()
+    {
+        int count = 0;
+        foreach (var kv in words) count += kv.Value.Count;
+        return count;
+    }
 
     void SaveToLocalFile()
     {
-        string json = JsonUtility.ToJson(new SerializableDictionary(words), true);
+        string json = JsonUtility.ToJson(new SerializableMultiDictionary(words), true);
         File.WriteAllText(savePath, json);
         Debug.Log($"💾 Словарь сохранён в {savePath}");
     }
@@ -228,11 +201,10 @@ public class MatchGame : MonoBehaviour
     void LoadFromLocalFile()
     {
         string json = File.ReadAllText(savePath);
-        var data = JsonUtility.FromJson<SerializableDictionary>(json);
+        var data = JsonUtility.FromJson<SerializableMultiDictionary>(json);
         words = data.ToDictionary();
-        Debug.Log($"📂 Загружено {words.Count} пар из сохранённого файла");
+        Debug.Log($"📂 Загружено {CountTotalPairs()} пар из сохранённого файла");
     }
-
 
     void InitGame()
     {
@@ -240,16 +212,17 @@ public class MatchGame : MonoBehaviour
         buttonValues.Clear();
         currentRound.Clear();
 
-        if (usedKeys.Count >= words.Count)
+        // Выбираем 5 случайных пар для раунда
+        SelectRandomPairs(5);
+
+        List<string> keys = new List<string>();
+        List<string> values = new List<string>();
+        foreach (var kv in currentRound)
         {
-            usedKeys.Clear();
-            Debug.Log("🔁 Все пары использованы. Новый цикл!");
+            keys.Add(kv.Key);
+            values.Add(kv.Value);
         }
 
-        SelectRandomUnusedPairs(5);
-
-        List<string> keys = new List<string>(currentRound.Keys);
-        List<string> values = new List<string>(currentRound.Values);
         Shuffle(keys);
         Shuffle(values);
 
@@ -281,74 +254,63 @@ public class MatchGame : MonoBehaviour
             btn.onClick.AddListener(() => OnRightClicked(captured));
         }
 
-        // 🟦 СБРАСЫВАЕМ ЦВЕТА ПЕРЕД НОВЫМ РАУНДОМ
         ResetButtonColors();
-        Debug.Log("🟢 Новый раунд инициализирован.");
     }
 
-
-    void SelectRandomUnusedPairs(int pairCount)
+    void SelectRandomPairs(int pairCount)
     {
         List<KeyValuePair<string, string>> available = new List<KeyValuePair<string, string>>();
-        foreach (var pair in words)
-        {
-            if (!usedKeys.Contains(pair.Key))
-                available.Add(pair);
-        }
+        foreach (var kv in words)
+            foreach (var val in kv.Value)
+                available.Add(new KeyValuePair<string, string>(kv.Key, val));
 
         Shuffle(available);
+
         int count = Mathf.Min(pairCount, available.Count);
         for (int i = 0; i < count; i++)
-        {
-            currentRound.Add(available[i].Key, available[i].Value);
-            usedKeys.Add(available[i].Key);
-        }
+            currentRound.Add(available[i]);
     }
 
     void CheckMatch(Button leftBtn, Button rightBtn)
-{
-    // ждём, пока выбраны обе стороны
-    if (selectedLeft != null && selectedRight != null)
     {
-        bool match = false;
-
-        // ищем кнопки, которые нужно подсветить
-        Button btnL = leftBtn ?? FindButtonByValue(selectedLeft);
-        Button btnR = rightBtn ?? FindButtonByValue(selectedRight);
-
-        if (currentRound.ContainsKey(selectedLeft) && currentRound[selectedLeft] == selectedRight)
+        if (selectedLeft != null && selectedRight != null)
         {
-            match = true;
-            matchedKeys.Add(selectedLeft);
-            StartCoroutine(FlashColor(btnL, correctColor));
-            StartCoroutine(FlashColor(btnR, correctColor));
-            DisableMatched(selectedLeft, selectedRight);
-        }
-        else if (currentRound.ContainsKey(selectedRight) && currentRound[selectedRight] == selectedLeft)
-        {
-            match = true;
-            matchedKeys.Add(selectedRight);
-            StartCoroutine(FlashColor(btnL, correctColor));
-            StartCoroutine(FlashColor(btnR, correctColor));
-            DisableMatched(selectedRight, selectedLeft);
-        }
-        else
-        {
-            // ❌ неправильная пара
-            StartCoroutine(FlashWrongPair(btnL, btnR));
-        }
+            Button btnL = leftBtn ?? FindButtonByValue(selectedLeft);
+            Button btnR = rightBtn ?? FindButtonByValue(selectedRight);
 
-        if (match && matchedKeys.Count == currentRound.Count)
-        {
-            Debug.Log("🎉 Все пары найдены! Следующий раунд...");
-            Invoke(nameof(InitGame), 1.2f);
-        }
+            bool correct = false;
+            foreach (var kv in currentRound)
+            {
+                if ((kv.Key == selectedLeft && kv.Value == selectedRight) ||
+                    (kv.Key == selectedRight && kv.Value == selectedLeft))
+                {
+                    correct = true;
+                    break;
+                }
+            }
 
-        selectedLeft = null;
-        selectedRight = null;
+            if (correct)
+            {
+                matchedKeys.Add(selectedLeft);
+                matchedKeys.Add(selectedRight);
+                StartCoroutine(FlashColor(btnL, correctColor));
+                StartCoroutine(FlashColor(btnR, correctColor));
+                DisableMatched(selectedLeft, selectedRight);
+            }
+            else
+            {
+                StartCoroutine(FlashWrongPair(btnL, btnR));
+            }
+
+            if (matchedKeys.Count >= currentRound.Count * 2)
+            {
+                Invoke(nameof(InitGame), 1f);
+            }
+
+            selectedLeft = null;
+            selectedRight = null;
+        }
     }
-}
-
 
     void DisableMatched(string key, string value)
     {
@@ -362,18 +324,7 @@ public class MatchGame : MonoBehaviour
     void SetButtonText(Button btn, string text)
     {
         var tmp = btn.GetComponentInChildren<TextMeshProUGUI>();
-        if (tmp != null)
-        {
-            tmp.text = text;
-            return;
-        }
-
-        var uiText = btn.GetComponentInChildren<Text>();
-        if (uiText != null)
-        {
-            uiText.text = text;
-            return;
-        }
+        if (tmp != null) tmp.text = text;
     }
 
     void Shuffle<T>(List<T> list)
@@ -401,119 +352,72 @@ public class MatchGame : MonoBehaviour
 
     void HighlightButton(Button btn, Color color)
     {
-        if (btn == null) return;
-        if (!btn.interactable) return; // не трогаем уже подобранные кнопки
+        if (btn == null || !btn.interactable) return;
         var img = btn.GetComponent<Image>();
-        if (img != null)
-            img.color = color;
+        if (img != null) img.color = color;
     }
 
     void ResetButtonColors()
-{
-    foreach (var kv in buttonValues)
     {
-        var img = kv.Key.GetComponent<Image>();
-        if (img != null)
-            img.color = defaultColor;
-
-        // возвращаем активность кнопкам
-        kv.Key.interactable = true;
+        foreach (var kv in buttonValues)
+        {
+            var img = kv.Key.GetComponent<Image>();
+            if (img != null) img.color = defaultColor;
+            kv.Key.interactable = true;
+        }
     }
-}
-
 
     IEnumerator FlashColor(Button btn, Color color)
     {
         var img = btn.GetComponent<Image>();
-        if (img != null)
-            img.color = color;
+        if (img != null) img.color = color;
         yield return new WaitForSeconds(0.2f);
-        if (img != null && btn.interactable)
-            img.color = defaultColor;
+        if (img != null && btn.interactable) img.color = defaultColor;
     }
 
     IEnumerator FlashWrongPair(Button btnL, Button btnR)
     {
-        var imgL = btnL?.GetComponent<Image>();
-        var imgR = btnR?.GetComponent<Image>();
-
-        if (imgL != null) imgL.color = wrongColor;
-        if (imgR != null) imgR.color = wrongColor;
-
+        if (btnL != null) btnL.GetComponent<Image>().color = wrongColor;
+        if (btnR != null) btnR.GetComponent<Image>().color = wrongColor;
         yield return new WaitForSeconds(0.2f);
-
-        if (imgL != null) imgL.color = defaultColor;
-        if (imgR != null) imgR.color = defaultColor;
+        if (btnL != null) btnL.GetComponent<Image>().color = defaultColor;
+        if (btnR != null) btnR.GetComponent<Image>().color = defaultColor;
     }
 
     Button FindButtonByValue(string value)
     {
         foreach (var kv in buttonValues)
-        {
-            if (kv.Value == value)
-                return kv.Key;
-        }
+            if (kv.Value == value) return kv.Key;
         return null;
     }
 
-    void SaveLastLink(string link)
-    {
-        try
-        {
-            File.WriteAllText(lastLinkPath, link);
-            Debug.Log($"🔗 Ссылка сохранена: {link}");
-        }
-        catch (System.Exception e)
-        {
-            Debug.LogError($"Ошибка сохранения ссылки: {e.Message}");
-        }
-    }
-
-    string LoadLastLink()
-    {
-        try
-        {
-            if (File.Exists(lastLinkPath))
-            {
-                string link = File.ReadAllText(lastLinkPath).Trim();
-                Debug.Log($"📂 Загружена последняя ссылка: {link}");
-                return link;
-            }
-        }
-        catch (System.Exception e)
-        {
-            Debug.LogError($"Ошибка чтения ссылки: {e.Message}");
-        }
-        return null;
-    }
-
-
-
-    // Вспомогательный класс для сериализации Dictionary
     [System.Serializable]
-    public class SerializableDictionary
+    public class SerializableMultiDictionary
     {
         public List<string> keys = new List<string>();
         public List<string> values = new List<string>();
 
-        public SerializableDictionary() { }
+        public SerializableMultiDictionary() { }
 
-        public SerializableDictionary(Dictionary<string, string> dict)
+        public SerializableMultiDictionary(Dictionary<string, List<string>> dict)
         {
             foreach (var kv in dict)
             {
-                keys.Add(kv.Key);
-                values.Add(kv.Value);
+                foreach (var val in kv.Value)
+                {
+                    keys.Add(kv.Key);
+                    values.Add(val);
+                }
             }
         }
 
-        public Dictionary<string, string> ToDictionary()
+        public Dictionary<string, List<string>> ToDictionary()
         {
-            Dictionary<string, string> dict = new Dictionary<string, string>();
+            Dictionary<string, List<string>> dict = new Dictionary<string, List<string>>();
             for (int i = 0; i < keys.Count; i++)
             {
-                if (!dict.ContainsKey(keys[i]))
-                    dict.Add(keys[i], values[i]);
+                if (!dict.ContainsKey(keys[i])) dict[keys[i]] = new List<string>();
+                dict[keys[i]].Add(values[i]);
             }
             return dict;
         }
